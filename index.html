@@ -1,0 +1,574 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Screen Time Analytics</title>
+<meta name="claude:search" content="A private screen time and pickups tracker that reads iPhone Screen Time screenshots with on-device text recognition and keeps a permanent usage log. You add screenshots, check the rows it read, and see daily, weekly, monthly and yearly charts of screen time and pickups with per-app breakdowns. Bold red theme with blush panels and an amber highlight. Also exports CSV and JSON backups.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400;500;700&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fffafa,#150b0d);--ink:light-dark(#2b0d12,#fbeef0);--mute:light-dark(#7d565b,#c9a3a8);--plane:light-dark(#fce8e9,#2a1418);--line:light-dark(#f0cdd0,#4b2a2f);--brand:light-dark(#c8102e,#ff5c6c);--band:light-dark(#c8102e,#7e0c1f);--hi:#ffb020;--bad:light-dark(#9a3a00,#ffb48a)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Hanken Grotesk",system-ui,-apple-system,sans-serif;overflow-x:clip}
+h1,h2,h3{font-weight:500;line-height:1.05;margin:0}
+h2{font-size:clamp(26px,6vw,36px)}
+button,input,select,textarea{font:inherit;font-size:16px;color:inherit}
+button{min-height:44px;padding:0 16px;border:1.5px solid var(--brand);color:var(--brand);background:transparent;border-radius:12px;cursor:pointer;font-weight:500}
+button.solid{background:var(--brand);border-color:var(--brand);color:#fff}
+button:disabled{opacity:.4;cursor:default}
+input,select,textarea{min-height:44px;padding:8px 10px;border:1.5px solid var(--line);background:var(--bg);border-radius:12px;color:var(--ink)}
+:focus-visible{outline:3px solid var(--hi);outline-offset:2px}
+.wrap{max-width:1240px;margin:0 auto;padding:0 max(16px,env(safe-area-inset-left))}
+.mute{color:var(--mute)}.small{font-size:14px}
+[hidden]{display:none!important}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+header{background:var(--band);color:#fff}
+header .wrap{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 20px;padding-block:14px}
+header b{font-weight:700;font-size:17px}
+nav{display:flex;gap:4px;overflow-x:auto}
+nav a{flex:none;color:inherit;text-decoration:none;padding:10px 12px;min-height:44px;display:flex;align-items:center;border-bottom:3px solid transparent}
+nav a[aria-current=page]{border-bottom-color:var(--hi);font-weight:700}
+#banner{background:var(--hi);color:#111}
+#banner .wrap{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;justify-content:space-between;padding-block:8px}
+#banner button{border-color:#111;color:#111;min-height:40px}
+#toast{position:fixed;left:50%;bottom:calc(16px + env(safe-area-inset-bottom));transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 14px;display:flex;gap:12px;align-items:center;max-width:calc(100% - 32px);z-index:9}
+#toast button{border-color:var(--bg);color:var(--bg);min-height:36px}
+</style>
+<header><div class="wrap"><b>Screen Time Analytics</b>
+<nav aria-label="Sections"><a href="#dashboard">Dashboard</a><a href="#import">Add screenshots</a><a href="#records">Records</a><a href="#backup">Backup</a></nav></div></header>
+<div id="demoBar" hidden style="background:var(--ink);color:var(--bg)"><div class="wrap" style="display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;justify-content:space-between;padding-block:8px"><span><strong>Demo.</strong> Sample data only. Nothing here is saved or mixed with your records.</span><button id="demoExit" style="border-color:var(--bg);color:var(--bg);min-height:40px">Exit demo</button></div></div>
+<div id="banner" hidden><div class="wrap"><span id="bannerText">You have records that aren't in a backup yet.</span><button id="bannerBtn">Download backup</button></div></div>
+
+<style>
+.view{padding-block:24px 64px}
+.hero{display:grid;gap:20px}
+.hero h1{font-size:clamp(34px,8vw,52px)}
+.controls{display:flex;flex-wrap:wrap;gap:10px;align-items:end}
+.controls label{display:grid;gap:4px;font-size:14px;color:var(--mute)}
+.seg{display:flex;border:1.5px solid var(--brand);border-radius:12px;overflow:hidden}
+.seg button{border:0;border-radius:0;min-width:64px}
+.seg button[aria-pressed=true]{background:var(--brand);color:#fff}
+.chartbox{background:var(--plane);padding:16px 12px 8px;border-radius:18px}
+#chart rect{fill:var(--brand)}#chart rect.now{fill:var(--hi)}
+.hero h1{color:var(--brand)}
+#chart{display:block;width:100%;height:240px}
+#readout{min-height:24px;font-size:14px}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
+.kpis div{background:var(--plane);padding:14px;border-radius:16px;border-top:4px solid var(--brand)}
+.kpis span{display:block;font-size:14px;color:var(--mute)}
+.kpis strong{display:block;font-size:28px;font-weight:500;line-height:1.1}
+.cols{display:grid;gap:32px;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));margin-top:32px}
+.bars{display:grid;gap:10px;margin-top:14px}
+.bar{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 12px;font-size:15px}
+.bar i{grid-column:1/-1;height:10px;background:var(--plane);display:block;border-radius:6px;overflow:hidden}
+.bar i b{display:block;height:100%;background:var(--brand);border-radius:6px}
+#cats .bar i b{background:var(--hi)}
+.chg{font-size:13px;color:var(--mute);margin-left:6px}
+.empty{border:1.5px dashed var(--line);padding:24px;margin-top:8px;border-radius:16px}
+</style>
+<main>
+<section class="view wrap" id="v-dashboard">
+<div class="hero">
+<div><h1 id="headline">No Screen Time recorded yet</h1><p class="mute" id="subline" style="margin:8px 0 0">Add your first Screen Time screenshots to start your permanent record.</p><p style="margin:14px 0 0"><button id="demoBtn">See a demo with sample data</button></p></div>
+<div class="controls">
+<div class="seg" role="group" aria-label="Measure" id="metric"><button data-m="time" aria-pressed="true">Screen time</button><button data-m="pickups" aria-pressed="false">Pickups</button></div>
+<label>Range<select id="preset"><option value="7">Last 7 days</option><option value="30" selected>Last 30 days</option><option value="90">Last 90 days</option><option value="365">Last 12 months</option><option value="ytd">This year</option><option value="all">All time</option><option value="custom">Custom</option></select></label>
+<label>From<input type="date" id="from"></label>
+<label>To<input type="date" id="to"></label>
+<div class="seg" role="group" aria-label="Group by" id="gran"><button data-g="day" aria-pressed="true">Day</button><button data-g="week" aria-pressed="false">Week</button><button data-g="month" aria-pressed="false">Month</button><button data-g="year" aria-pressed="false">Year</button></div>
+</div>
+<div class="chartbox"><div id="readout" class="mute">Tap a bar for its value.</div><svg id="chart" role="img" aria-label="Screen time over time"></svg></div>
+<div class="kpis" id="kpis"></div>
+</div>
+<div class="cols">
+<div><h2 id="appsTitle">Apps</h2><p class="mute small" style="margin:6px 0 0"><span id="appsNote">Time in the selected range.</span> The figure in grey is the change in daily average against the previous period of the same length.</p><div class="bars" id="apps"></div></div>
+<div id="catsBox"><h2>Categories</h2><p class="mute small" style="margin:6px 0 0">From the category totals Screen Time shows at the top of its screens.</p><div class="bars" id="cats"></div></div>
+</div>
+</section>
+
+<style>
+.steps{display:grid;gap:24px;grid-template-columns:repeat(auto-fit,minmax(min(100%,360px),1fr));margin-top:20px}
+.pick{display:grid;gap:12px;align-content:start}
+.drop{position:relative;display:grid;place-items:center;text-align:center;min-height:150px;border:2px dashed var(--brand);background:var(--plane);padding:16px;cursor:pointer;border-radius:18px;color:var(--brand)}
+.drop input{position:absolute;opacity:0;width:1px;height:1px}
+.card{border:1.5px solid var(--line);margin-top:20px;border-radius:16px;overflow:hidden;background:var(--bg)}
+.card>header{background:var(--plane)!important;color:var(--ink)!important}
+.card>header{display:flex;gap:12px;align-items:center;padding:10px;border-bottom:1.5px solid var(--line)}
+.card>header img{width:56px;height:96px;object-fit:cover;object-position:top;border:1px solid var(--line);flex:none}
+.card .meta{display:flex;flex-wrap:wrap;gap:8px;padding:10px;border-bottom:1.5px solid var(--line)}
+.row{display:grid;grid-template-columns:minmax(0,1fr) 96px 44px;gap:6px;padding:8px 10px;align-items:center;border-top:1px solid var(--line)}
+.row select{grid-column:1/-1;min-height:36px;padding:4px 8px;font-size:14px}
+.row .k{grid-column:1/-1;font-size:13px;margin-top:-2px}
+.row button{padding:0;border-color:var(--line)}
+.warn{color:var(--bad)}
+progress{width:100%;height:8px;accent-color:var(--brand)}
+details summary{cursor:pointer;padding:10px;min-height:44px}
+details pre{margin:0;padding:10px;font-size:13px;white-space:pre-wrap;max-height:260px;overflow:auto;background:var(--plane)}
+.savebar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:20px}
+</style>
+<section class="view wrap" id="v-import" hidden>
+<h2>Add Screen Time screenshots</h2>
+<p class="mute" style="max-width:68ch">Take screenshots in Settings › Screen Time › See All App &amp; Website Activity. Scroll down so you capture every app under Most Used, and the Pickups section with its First Used After Pickup list. The text is read inside this page on your phone, and your images are never uploaded or kept.</p>
+<div class="steps">
+<div class="pick">
+<div class="seg" role="group" aria-label="Screenshot shows" id="kindSeg"><button data-k="day" aria-pressed="true">One day</button><button data-k="week" aria-pressed="false">One week</button></div>
+<label class="small mute" style="display:grid;gap:4px"><span id="dateLabel">Which day do they show?</span><input type="date" id="shotDate"></label>
+<label class="drop" id="drop"><input type="file" id="files" accept="image/*" multiple><span><strong>Choose screenshots</strong><br><span class="mute small">Pick ones that all show the same day or week. You can change the date on each one below.</span></span></label>
+<div id="ocrStatus" class="small" hidden><span id="ocrText">Loading the text reader…</span><progress id="ocrBar" max="1" value="0"></progress></div>
+</div>
+<div class="pick">
+<strong>Or paste text</strong>
+<p class="mute small" style="margin:0">In Photos, open a screenshot, press and hold on its text, tap Select All, then Copy, and paste it here.</p>
+<textarea id="paste" rows="6" placeholder="Instagram&#10;1h 23m&#10;Safari&#10;45m"></textarea>
+<button id="pasteBtn">Read pasted text</button>
+<button id="sampleBtn" hidden>Fill with sample text (demo)</button>
+</div>
+</div>
+<div id="pending"></div>
+<div class="savebar" id="saveBar" hidden><button class="solid" id="saveAll">Save to my record</button><button id="discard">Discard</button><span id="saveMsg" class="small"></span></div>
+<p id="importMsg" class="small"></p>
+</section>
+
+<style>
+.rec{margin-top:24px}
+.rec h3{font-size:18px;font-weight:700;display:flex;justify-content:space-between;gap:12px;border-bottom:2px solid var(--brand);padding-bottom:6px;color:var(--brand)}
+.rec ul{list-style:none;margin:0;padding:0}
+.rec li{display:grid;grid-template-columns:minmax(0,1fr) auto 44px;gap:10px;align-items:center;border-bottom:1px solid var(--line);min-height:48px}
+.rec li em{font-style:normal;font-size:13px;color:var(--mute);margin-left:6px}
+.rec li button{border:0;padding:0}
+</style>
+<section class="view wrap" id="v-records" hidden>
+<h2>Records</h2>
+<div class="controls" style="margin-top:16px"><label>Search<input type="search" id="q" placeholder="App name"></label><label>Show<select id="kindFilter"><option value="">Everything</option><option value="app">Apps</option><option value="category">Categories</option><option value="total">Screen time totals</option><option value="pickups">Pickups</option></select></label></div>
+<p class="mute small" id="recCount"></p>
+<div id="recList"></div>
+</section>
+
+<style>
+.tiles{display:grid;gap:20px;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));margin-top:20px}
+.tile{border:1.5px solid var(--line);border-radius:18px;background:var(--plane);padding:18px;display:grid;gap:10px;align-content:start}
+.tile h3{font-size:20px}
+.tile .btns{display:flex;flex-wrap:wrap;gap:8px}
+.tile.danger{border-color:var(--bad)}
+.tile.danger button{border-color:var(--bad);color:var(--bad)}
+</style>
+<section class="view wrap" id="v-backup" hidden>
+<h2>Backup and export</h2>
+<p class="mute" style="max-width:68ch">Your records are kept only in this browser on this phone, so nothing is sent to a server. If browser data is cleared, it's gone. Download a backup after each import and keep it in Files or iCloud Drive.</p>
+<div class="tiles">
+<div class="tile"><h3>Full backup (JSON)</h3><p class="mute small" style="margin:0">Everything, including screenshot fingerprints for duplicate checks. Use it to restore.</p><div class="btns"><button class="solid dl" data-f="json">Download</button><button class="cp" data-f="json">Copy</button></div></div>
+<div class="tile"><h3>Spreadsheet (CSV)</h3><p class="mute small" style="margin:0">One row per figure, for Numbers or Excel. You can filter it to the dashboard's date range.</p><label class="small"><input type="checkbox" id="csvRange" style="min-height:auto"> Only the dashboard's date range</label><div class="btns"><button class="solid dl" data-f="csv">Download</button><button class="cp" data-f="csv">Copy</button></div></div>
+<div class="tile"><h3>Restore</h3><p class="mute small" style="margin:0">Load a JSON backup. It's merged with what's here, and duplicates are skipped.</p><label class="drop" style="min-height:60px"><input type="file" id="restore" accept=".json,application/json"><span>Choose backup file</span></label><p class="small" id="restoreMsg" style="margin:0"></p></div>
+<div class="tile danger"><h3>Delete everything</h3><p class="mute small" style="margin:0">Removes all records from this browser. Download a backup first.</p><div class="btns"><button id="wipe">Delete all records</button><button id="wipeYes" hidden>Yes, delete all</button></div></div>
+</div>
+<p class="small" id="dlMsg"></p>
+</section>
+</main>
+<div id="toast" hidden role="status"><span id="toastText"></span><button id="toastBtn" hidden>Undo</button></div>
+
+<script>
+{
+const KEY='screen-time-analytics.v1';
+const $=s=>document.querySelector(s);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const pad=n=>String(n).padStart(2,'0');
+const ymd=d=>`${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`;
+const pYmd=s=>{const[y,m,d]=s.split('-').map(Number);return new Date(y,m-1,d)};
+const addDays=(d,n)=>{const x=new Date(d.getFullYear(),d.getMonth(),d.getDate());x.setDate(x.getDate()+n);return x};
+const weekStart=d=>addDays(d,-d.getDay());
+const today=()=>{const n=new Date();return new Date(n.getFullYear(),n.getMonth(),n.getDate())};
+const fmt=sec=>{sec=Math.round(sec);const h=Math.floor(sec/3600),m=Math.floor(sec%3600/60);return h?`${h}h ${m}m`:m?`${m}m`:`${sec%60}s`};
+const num=n=>Math.round(n).toLocaleString();
+const nice=s=>pYmd(s).toLocaleDateString(undefined,{weekday:'short',month:'short',day:'numeric',year:'numeric'});
+const valOf=r=>(r.metric==='pickups'?r.count:r.seconds)||0;
+const showVal=r=>r.metric==='pickups'?`${num(r.count)} pickup${r.count===1?'':'s'}`:fmt(r.seconds);
+
+/* ---------- storage (this browser only) ---------- */
+let db={records:{},shots:{},lastBackup:0,lastChange:0};
+try{const s=localStorage.getItem(KEY);if(s)db=Object.assign(db,JSON.parse(s))}catch(e){}
+for(const r of Object.values(db.records)){if(!r.metric)r.metric='time';if(r.count==null)r.count=0}
+try{navigator.storage&&navigator.storage.persist&&navigator.storage.persist()}catch(e){}
+let real=null,demo=false;
+function persist(){if(demo){banner();return}db.lastChange=Date.now();try{localStorage.setItem(KEY,JSON.stringify(db))}catch(e){toast('This browser would not save. Download a backup now.')}banner()}
+// Screen-time keys keep their original shape so older saved records still match.
+const fp=(metric,pk,start,kind,label)=>`${pk}|${start}|${metric==='pickups'?'pickups-':''}${kind}|${label.toLowerCase().replace(/\s+/g,' ').trim()}`;
+function merge(r){
+  const k=fp(r.metric,r.periodKind,r.periodStart,r.kind,r.label),e=db.records[k];
+  if(!e){db.records[k]={...r,fp:k};return 'added'}
+  if(valOf(r)>valOf(e)){Object.assign(e,{seconds:r.seconds,count:r.count,importedAt:r.importedAt,shot:r.shot});return 'updated'}
+  return 'dup';
+}
+
+/* ---------- reading Screen Time text ---------- */
+const DUR=/(?<![A-Za-z0-9_])(?=\d)(?:(\d+)\s*h(?:rs?|ours?)?)?[\s,]*(?:(\d+)\s*m(?:in(?:s|utes?)?)?)?[\s,]*(?:(\d+)\s*s(?:ec(?:s|onds?)?)?)?(?![A-Za-z0-9_])/gi;
+const CATS=new Set(['social','entertainment','productivity','productivity & finance','games','creativity','education','information & reading','health & fitness','shopping & food','travel','utilities','other','reading & reference']);
+const SKIP=new Set(['daily average','total','screen time','today','yesterday','this week','last week','most used','show more','show categories','show apps','pickups','notifications','limits','see all activity','see all app & website activity','first pickup','average','week','day','updated today','first used after pickup','total pickups','total screen time','total notifications']);
+// Section headings on the Screen Time screen decide what plain numbers mean.
+const HEAD={'screen time':'time','most used':'time','show categories':'time','show apps':'time','pickups':'pickups','first used after pickup':'pickups','notifications':'notes','limits':'other'};
+function pairs(t){const out=[];let cur=0;for(const m of t.matchAll(DUR)){if(!m[0]||!(m[1]||m[2]||m[3]))continue;out.push({label:t.slice(cur,m.index),seconds:(+m[1]||0)*3600+(+m[2]||0)*60+(+m[3]||0)});cur=m.index+m[0].length}return out}
+const clean=s=>s.replace(/^[\s>›•|,·:\-–—]+|[\s>›•|,·:\-–—]+$/g,'').replace(/\s{2,}/g,' ');
+function durOf(s){const p=pairs(s.trim());return p.length===1&&!clean(p[0].label)?p[0].seconds:null}
+const isLabel=t=>!!t&&/[A-Za-z]/.test(t)&&!pairs(t).length&&!/\d\s*$/.test(t)&&!SKIP.has(clean(t).toLowerCase())&&!HEAD[clean(t).toLowerCase()];
+function parseRows(rows){
+  const res=[],big={time:null,pickups:null};let sec=null,prev='';
+  const setBig=(m,v,h,avg)=>{if(!big[m]||h>big[m].h)big[m]={v,h,avg}};
+  for(const row of rows){
+    const raw=row.text.trim(),lo=clean(raw).toLowerCase();
+    if(!raw)continue;
+    if(HEAD[lo]){sec=HEAD[lo];prev=raw;continue}
+    const avg=/daily average/i.test(prev);
+    if(sec==='notes'||sec==='other'){prev=raw;continue}
+    const ps=pairs(raw);
+    if(ps.length){
+      if(ps.length===1&&!clean(ps[0].label)&&isLabel(prev))ps[0].label=prev; // Live Text: name line, then time line
+      for(const p of ps){
+        const label=clean(p.label),l2=label.toLowerCase();
+        if(!label){setBig('time',p.seconds,row.h,avg);continue}
+        if(l2==='total screen time'){setBig('time',p.seconds,1e9,false);continue}
+        if(l2==='daily average'){setBig('time',p.seconds,1e9,true);continue}
+        if(SKIP.has(l2)||l2.startsWith('updated')||!p.seconds||label.length>40||!/[A-Za-z]/.test(label))continue;
+        res.push({label,metric:'time',kind:CATS.has(l2)?'category':'app',v:p.seconds});
+      }
+    }else if(sec!=='time'&&!/\d{1,2}:\d{2}/.test(raw)){
+      const m=raw.match(/^(.*?)\s*(\d{1,4})$/);
+      if(m){
+        let label=clean(m[1]);const n=+m[2],l2=label.toLowerCase();
+        if(!label&&isLabel(prev))label=clean(prev); // Live Text: name line, then count line
+        if(!label){if(sec==='pickups')setBig('pickups',n,row.h,avg)}
+        else if(l2==='total pickups')setBig('pickups',n,1e9,false);
+        else if(l2==='daily average'&&sec==='pickups')setBig('pickups',n,1e9,true);
+        else if(n>0&&/[A-Za-z]/.test(label)&&!SKIP.has(label.toLowerCase())&&label.length<=40)res.push({label,metric:'pickups',kind:'app',v:n,unsure:sec!=='pickups'});
+      }
+    }
+    prev=raw;
+  }
+  if(big.pickups)res.unshift({label:big.pickups.avg?'Daily average pickups':'Total pickups',metric:'pickups',kind:'total',v:big.pickups.v,avg:big.pickups.avg});
+  if(big.time)res.unshift({label:big.time.avg?'Daily average screen time':'Total screen time',metric:'time',kind:'total',v:big.time.v,avg:big.time.avg});
+  const seen=new Set();
+  return res.filter(r=>{const k=r.metric+r.kind+'|'+r.label.toLowerCase();return seen.has(k)?false:(seen.add(k),true)})
+    .map(r=>({...r,text:r.metric==='time'?fmt(r.v):String(r.v)}));
+}
+function groupLines(lines){
+  const s=[...lines].sort((a,b)=>a.mid-b.mid),rows=[];
+  for(const l of s){const r=rows[rows.length-1];if(r&&Math.abs(r[0].mid-l.mid)<Math.max(r[0].h,l.h)*.5)r.push(l);else rows.push([l])}
+  return rows.map(r=>({text:r.sort((a,b)=>a.x-b.x).map(x=>x.text).join('  '),h:Math.max(...r.map(x=>x.h))}));
+}
+
+/* ---------- OCR (Tesseract, runs in this page) ---------- */
+let worker=null;
+const ocrStatus=(t,v)=>{$('#ocrStatus').hidden=false;$('#ocrText').textContent=t;if(v!=null)$('#ocrBar').value=v};
+// Same database and store names the reader uses for its cache.
+function idb(op,key,val){return new Promise((ok,no)=>{const r=indexedDB.open('keyval-store');r.onupgradeneeded=()=>r.result.createObjectStore('keyval');r.onerror=()=>no(r.error);r.onsuccess=()=>{const d=r.result,t=d.transaction('keyval',op==='get'?'readonly':'readwrite'),s=t.objectStore('keyval'),q=op==='get'?s.get(key):s.put(val,key);let out;q.onsuccess=()=>{out=q.result};t.oncomplete=()=>{d.close();ok(out)};t.onerror=()=>no(t.error)}})}
+function loadScript(src){return new Promise((ok,no)=>{const s=document.createElement('script');s.src=src;s.onload=ok;s.onerror=()=>no(new Error('script'));document.head.appendChild(s)})}
+async function getWorker(){
+  if(worker)return worker;
+  ocrStatus('Loading the text reader (a few MB the first time)…',0);
+  if(!window.Tesseract)await loadScript('https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js');
+  // English language data ships with this page as compressed base64 text, and goes into the
+  // reader's own on-phone cache so the reader never downloads it from anywhere else.
+  if(!(await idb('get','./eng.traineddata'))){
+    const res=await fetch(new URL('eng-traineddata-gz-base64.txt',location.href));if(!res.ok)throw new Error('lang');
+    const bin=atob((await res.text()).trim()),gz=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)gz[i]=bin.charCodeAt(i);
+    await idb('put','./eng.traineddata',gz);
+  }
+  worker=await Tesseract.createWorker('eng',1,{
+    cacheMethod:'readOnly',
+    logger:m=>{if(m.status)ocrStatus(m.status.replace(/^\w/,c=>c.toUpperCase())+'…',m.progress||0)}
+  });
+  return worker;
+}
+async function prep(file){
+  const bmp=await createImageBitmap(file);
+  const c=document.createElement('canvas');c.width=bmp.width;c.height=bmp.height;
+  const x=c.getContext('2d',{willReadFrequently:true});x.drawImage(bmp,0,0);
+  const img=x.getImageData(0,0,c.width,c.height),d=img.data;let sum=0;
+  for(let i=0;i<d.length;i+=4){const g=.299*d[i]+.587*d[i+1]+.114*d[i+2];d[i]=d[i+1]=d[i+2]=g;sum+=g}
+  if(sum/(d.length/4)<128)for(let i=0;i<d.length;i+=4){d[i]=d[i+1]=d[i+2]=255-d[i]} // dark mode → dark text on light
+  x.putImageData(img,0,0);return c;
+}
+async function sha256(buf){const h=await crypto.subtle.digest('SHA-256',buf);return[...new Uint8Array(h)].map(b=>b.toString(16).padStart(2,'0')).join('')}
+
+/* ---------- import flow ---------- */
+const TYPES=[['time:app','App · screen time'],['time:category','Category · screen time'],['time:total','Total · screen time'],['pickups:app','App · pickups'],['pickups:total','Total · pickups']];
+let kind='day',pending=[];
+$('#shotDate').value=ymd(today());$('#shotDate').max=ymd(today());
+$('#kindSeg').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;kind=b.dataset.k;for(const x of $('#kindSeg').children)x.setAttribute('aria-pressed',x===b);$('#dateLabel').textContent=kind==='day'?'Which day do they show?':'Any day in the week they show'});
+$('#files').addEventListener('change',async e=>{
+  const files=[...e.target.files];e.target.value='';if(!files.length)return;
+  $('#importMsg').textContent='';
+  let w;try{w=await getWorker()}catch(err){ocrStatus('The text reader could not load here. Use "Or paste text" instead.',0);return}
+  for(const [i,f] of files.entries()){
+    ocrStatus(`Reading screenshot ${i+1} of ${files.length}…`,0);
+    const item={id:Math.random().toString(36).slice(2),url:URL.createObjectURL(f),name:f.name,kind,date:$('#shotDate').value,rows:[],raw:'',dup:false,err:''};
+    try{
+      item.sha=await sha256(await f.arrayBuffer());
+      item.dup=!!db.shots[item.sha]||pending.some(p=>p.sha===item.sha);
+      const {data}=await w.recognize(await prep(f));
+      const lines=(data.lines||[]).map(l=>({text:l.text.trim(),mid:(l.bbox.y0+l.bbox.y1)/2,h:l.bbox.y1-l.bbox.y0,x:l.bbox.x0})).filter(l=>l.text);
+      item.raw=lines.map(l=>l.text).join('\n');
+      item.rows=parseRows(groupLines(lines));
+      if(!item.rows.length)item.err='No screen time or pickups found. Check the raw text, or try a clearer screenshot.';
+    }catch(err){item.err='This image could not be read.'}
+    pending.push(item);renderPending();
+  }
+  ocrStatus('Done. Check the rows below, then save.',1);
+});
+$('#pasteBtn').addEventListener('click',()=>{
+  const t=$('#paste').value.trim();if(!t)return;
+  const rows=parseRows(t.split(/\n+/).map(x=>({text:x.trim(),h:0})));
+  pending.push({id:Math.random().toString(36).slice(2),url:'',name:'Pasted text',kind,date:$('#shotDate').value,rows,raw:t,dup:false,sha:'paste-'+t.length+'-'+t.slice(0,40),err:rows.length?'':'No screen time or pickups found in that text.'});
+  $('#paste').value='';renderPending();
+});
+function rowNote(r,p){
+  if(r.avg&&p.kind==='week')return'<span class="k mute">Daily average. Saved as 7 × this for the week.</span>';
+  if(r.unsure)return'<span class="k warn">No “Pickups” heading was seen. Check these aren’t notification counts.</span>';
+  return'';
+}
+function renderPending(){
+  $('#saveBar').hidden=!pending.length;
+  $('#pending').innerHTML=pending.map((p,i)=>{
+    const t=p.rows.filter(r=>r.metric==='time').length,k=p.rows.length-t;
+    return`<div class="card"><header>${p.url?`<img src="${esc(p.url)}" alt="">`:''}<div><strong>${esc(p.name)}</strong><div class="small mute">${t} screen time and ${k} pickup rows read</div>${p.dup?'<div class="small warn">Already imported. It will be skipped.</div>':''}${p.err?`<div class="small warn">${esc(p.err)}</div>`:''}</div></header>
+<div class="meta"><select data-i="${i}" data-f="kind" aria-label="Period"><option value="day"${p.kind==='day'?' selected':''}>One day</option><option value="week"${p.kind==='week'?' selected':''}>One week</option></select><input type="date" data-i="${i}" data-f="date" value="${esc(p.date)}" max="${ymd(today())}" aria-label="Date"><button data-rm="${i}">Remove</button></div>
+${p.rows.map((r,j)=>`<div class="row"><select data-i="${i}" data-j="${j}" data-f="type" aria-label="What this row is">${TYPES.map(([v,l])=>`<option value="${v}"${v===r.metric+':'+r.kind?' selected':''}>${l}</option>`).join('')}</select><input data-i="${i}" data-j="${j}" data-f="label" value="${esc(r.label)}" aria-label="Name"><input data-i="${i}" data-j="${j}" data-f="val" value="${esc(r.text)}" aria-label="${r.metric==='time'?'Time':'Pickups'}" inputmode="${r.metric==='time'?'text':'numeric'}"><button data-i="${i}" data-del="${j}" aria-label="Delete row">✕</button>${rowNote(r,p)}</div>`).join('')}
+<details><summary class="small">Raw text it read</summary><pre>${esc(p.raw||'(nothing)')}</pre></details></div>`}).join('');
+}
+$('#pending').addEventListener('change',e=>{
+  const t=e.target,p=pending[+t.dataset.i];if(!p)return;const r=p.rows[+t.dataset.j];
+  if(t.dataset.f==='kind'){p.kind=t.value;renderPending()}
+  else if(t.dataset.f==='date')p.date=t.value;
+  else if(t.dataset.f==='label')r.label=t.value.trim();
+  else if(t.dataset.f==='val'){r.text=t.value;t.style.borderColor=rowValue(r)==null?'var(--bad)':''}
+  else if(t.dataset.f==='type'){const[m,k]=t.value.split(':');r.metric=m;r.kind=k;r.unsure=false;if(rowValue(r)==null)r.text='';renderPending()}
+});
+const rowValue=r=>r.metric==='time'?durOf(r.text||''):(/^\s*\d{1,5}\s*$/.test(r.text||'')?+r.text:null);
+$('#pending').addEventListener('click',e=>{
+  const b=e.target.closest('button');if(!b)return;
+  if(b.dataset.rm!=null){const p=pending.splice(+b.dataset.rm,1)[0];if(p.url)URL.revokeObjectURL(p.url);renderPending()}
+  else if(b.dataset.del!=null){pending[+b.dataset.i].rows.splice(+b.dataset.del,1);renderPending()}
+});
+$('#discard').addEventListener('click',()=>{pending.forEach(p=>p.url&&URL.revokeObjectURL(p.url));pending=[];renderPending();$('#ocrStatus').hidden=true;$('#saveMsg').textContent=''});
+$('#saveAll').addEventListener('click',()=>{
+  const bad=pending.flatMap(p=>p.dup?[]:p.rows.filter(r=>r.label&&rowValue(r)==null));
+  if(bad.length){$('#saveMsg').textContent=`Fix ${bad.length} row${bad.length>1?'s':''} first: times look like 1h 23m, pickups are whole numbers.`;renderPending();return}
+  const c={added:0,updated:0,dup:0},skipped=pending.filter(p=>p.dup).length;
+  for(const p of pending){
+    if(p.dup||!p.date)continue;
+    const d=pYmd(p.date),start=ymd(p.kind==='week'?weekStart(d):d),now=Date.now();
+    db.shots[p.sha]={importedAt:now,periodKind:p.kind,periodStart:start};
+    for(const r of p.rows){
+      let v=rowValue(r);if(!r.label||!v)continue;
+      if(r.avg&&p.kind==='week')v*=7;
+      c[merge({periodKind:p.kind,periodStart:start,metric:r.metric,kind:r.kind,label:r.label,seconds:r.metric==='time'?v:0,count:r.metric==='pickups'?v:0,source:p.url?'screenshot-ocr':'pasted-text',importedAt:now,shot:p.sha})]++;
+    }
+  }
+  persist();pending.forEach(p=>p.url&&URL.revokeObjectURL(p.url));pending=[];renderPending();$('#ocrStatus').hidden=true;$('#saveMsg').textContent='';
+  $('#importMsg').textContent=`Saved: ${c.added} new, ${c.updated} updated with a larger figure, ${c.dup} duplicates ignored${skipped?`, ${skipped} repeat screenshots skipped`:''}.`;
+  renderAll();
+});
+
+/* ---------- aggregation ---------- */
+function periods(){
+  const P={};
+  for(const r of Object.values(db.records)){
+    const k=r.periodKind+'|'+r.periodStart;
+    const p=P[k]||(P[k]={kind:r.periodKind,start:r.periodStart,span:r.periodKind==='week'?7:1,time:{total:0,apps:{},cats:{}},pickups:{total:0,apps:{},cats:{}}});
+    const m=p[r.metric==='pickups'?'pickups':'time'];
+    if(r.kind==='total')m.total=valOf(r);else if(r.kind==='app')m.apps[r.label]=valOf(r);else m.cats[r.label]=valOf(r);
+  }
+  for(const p of Object.values(P))for(const m of[p.time,p.pickups])if(!m.total)m.total=Object.values(m.apps).reduce((a,b)=>a+b,0);
+  return Object.values(P);
+}
+// For one measure: days come from daily imports; a weekly import counts only if that week has no daily data.
+function units(from,to,metric){
+  const all=periods().filter(p=>p[metric].total>0),dayKeys=new Set(all.filter(p=>p.kind==='day').map(p=>p.start));
+  return all.filter(p=>{
+    if(p.start<from||p.start>to)return false;
+    if(p.kind==='day')return true;
+    for(let i=0;i<7;i++)if(dayKeys.has(ymd(addDays(pYmd(p.start),i))))return false;
+    return true;
+  }).map(p=>({kind:p.kind,start:p.start,span:p.span,...p[metric]}));
+}
+function sumBy(us,field){const o={};for(const u of us)for(const[k,v]of Object.entries(u[field]))o[k]=(o[k]||0)+v;return o}
+const days=us=>us.reduce((a,u)=>a+u.span,0);
+
+/* ---------- dashboard ---------- */
+let gran='day',metric='time';
+function setRange(){
+  const v=$('#preset').value,t=today();if(v==='custom')return;
+  let f;const keys=Object.values(db.records).map(r=>r.periodStart).sort();
+  if(v==='all')f=keys.length?pYmd(keys[0]):addDays(t,-29);else if(v==='ytd')f=new Date(t.getFullYear(),0,1);else f=addDays(t,-(+v-1));
+  $('#from').value=ymd(f);$('#to').value=ymd(t);
+}
+$('#preset').addEventListener('change',()=>{setRange();renderDash()});
+for(const id of['#from','#to'])$(id).addEventListener('change',()=>{$('#preset').value='custom';renderDash()});
+$('#gran').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;gran=b.dataset.g;for(const x of $('#gran').children)x.setAttribute('aria-pressed',x===b);renderDash()});
+$('#metric').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;metric=b.dataset.m;for(const x of $('#metric').children)x.setAttribute('aria-pressed',x===b);renderDash()});
+const bucketKey=(s,g)=>g==='day'?s:g==='week'?ymd(weekStart(pYmd(s))):g==='month'?s.slice(0,7):s.slice(0,4);
+const bucketLabel=(k,g)=>g==='year'?k:g==='month'?pYmd(k+'-01').toLocaleDateString(undefined,{month:'short',year:'2-digit'}):pYmd(k).toLocaleDateString(undefined,{month:'short',day:'numeric'});
+let bars=[];
+function renderDash(){
+  const from=$('#from').value,to=$('#to').value;if(!from||!to)return;
+  const T=metric==='time',V=v=>T?fmt(v):num(v);
+  const us=units(from,to,metric),n=days(us),total=us.reduce((a,u)=>a+u.total,0);
+  const len=Math.round((pYmd(to)-pYmd(from))/864e5)+1,pf=ymd(addDays(pYmd(from),-len)),pt=ymd(addDays(pYmd(from),-1));
+  const prev=units(pf,pt,metric),pn=days(prev),ptotal=prev.reduce((a,u)=>a+u.total,0);
+  const avg=n?total/n:0,pavg=pn?ptotal/pn:0;
+  const apps=Object.entries(sumBy(us,'apps')).sort((a,b)=>b[1]-a[1]),pApps=sumBy(prev,'apps');
+  const anyData=Object.values(db.records).some(r=>(r.metric||'time')===metric);
+  const what=T?'Screen Time':'pickups';
+  $('#headline').textContent=n?(T?`${fmt(avg)} a day`:`${num(avg)} pickups a day`):anyData?'No records in this range':`No ${what} recorded yet`;
+  $('#subline').textContent=n?`Average across ${n} recorded day${n>1?'s':''}, ${nice(from)} to ${nice(to)}.${pn?(Math.abs(avg-pavg)<(T?60:1)?' About the same as the previous period.':` ${avg>=pavg?'Up':'Down'} ${V(Math.abs(avg-pavg))}${T?'':' pickups'} from the previous period.`):''}`:anyData?'Choose a wider range, or All time.':T?'Add your first Screen Time screenshots to start your permanent record.':'Include the Pickups section when you take your Screen Time screenshots.';
+  const chg=(a,b)=>!b?'':`${a>=b?'+':'−'}${Math.round(Math.abs(a-b)/b*100)}%`;
+  $('#kpis').innerHTML=[['Daily average',n?V(avg):'—',pn&&n?chg(avg,pavg)+' vs previous':''],[T?'Total time':'Total pickups',n?V(total):'—',''],['Days recorded',`${n} of ${len}`,''],[T?'Most used':'Most picked up',apps[0]?esc(apps[0][0]):'—',apps[0]?V(apps[0][1]):'']].map(([a,b,c])=>`<div><span>${a}</span><strong>${b}</strong><span>${c}</span></div>`).join('');
+  $('#appsTitle').textContent=T?'Apps':'Apps after pickup';
+  $('#appsNote').textContent=T?'Time in the selected range.':'How often each app was the first one opened after picking up your phone.';
+  const max=apps[0]?apps[0][1]:1;
+  $('#apps').innerHTML=apps.length?apps.slice(0,25).map(([k,v])=>{const pa=pn&&pApps[k]?pApps[k]/pn:0,ca=v/n;return`<div class="bar"><span>${esc(k)}</span><span>${V(v)}${pa?`<span class="chg">${chg(ca,pa)}</span>`:''}</span><i><b style="width:${(v/max*100).toFixed(1)}%"></b></i></div>`}).join(''):`<div class="empty mute">No app ${T?'times':'pickups'} in this range.</div>`;
+  $('#catsBox').hidden=!T;
+  const cats=Object.entries(sumBy(us,'cats')).sort((a,b)=>b[1]-a[1]),cm=cats[0]?cats[0][1]:1;
+  $('#cats').innerHTML=cats.length?cats.map(([k,v])=>`<div class="bar"><span>${esc(k)}</span><span>${fmt(v)}</span><i><b style="width:${(v/cm*100).toFixed(1)}%"></b></i></div>`).join(''):'<div class="empty mute">No category totals in this range.</div>';
+  const B={};for(const u of us){if(gran==='day'&&u.kind==='week')continue;const k=bucketKey(u.start,gran);(B[k]||(B[k]={t:0,d:0})).t+=u.total;B[k].d+=u.span}
+  bars=Object.keys(B).sort().map(k=>({k,label:bucketLabel(k,gran),v:B[k].t/B[k].d,d:B[k].d,t:B[k].t}));
+  const skippedWeeks=gran==='day'?us.filter(u=>u.kind==='week').length:0;
+  $('#chart').setAttribute('aria-label',T?'Screen time over time':'Pickups over time');
+  $('#readout').textContent=bars.length?(skippedWeeks?`${skippedWeeks} weekly import${skippedWeeks>1?'s':''} shown in Week view only. `:'')+(gran==='day'?'Tap a bar for its value.':'Bars show the daily average in each period. Tap one for details.'):'Nothing to chart yet.';
+  draw();
+}
+const chart=$('#chart');
+function draw(){
+  const W=chart.clientWidth||320,H=240,L=40,Bm=28,T=8,ink=getComputedStyle(document.body).color,isT=metric==='time';
+  chart.setAttribute('viewBox',`0 0 ${W} ${H}`);
+  if(!bars.length){chart.innerHTML='';return}
+  const mx=Math.max(...bars.map(b=>b.v));let step;
+  if(isT)step=mx>7200*3?7200:mx>3600*3?3600:1800;else{const raw=Math.max(1,mx/4),p=10**Math.floor(Math.log10(raw));step=[1,2,5,10].map(x=>x*p).find(x=>x>=raw)}
+  const top=Math.ceil(mx/step)*step||step;
+  const y=v=>T+(H-T-Bm)*(1-v/top),bw=(W-L)/bars.length,g=Math.min(6,bw*.25);
+  let s='';for(let v=0;v<=top+1e-9;v+=step)s+=`<line x1="${L}" x2="${W}" y1="${y(v)}" y2="${y(v)}" stroke="currentColor" opacity=".18"/><text x="${L-6}" y="${y(v)+4}" text-anchor="end" font-size="12" fill="currentColor" opacity=".7">${isT?v/3600+'h':v}</text>`;
+  const every=Math.ceil(bars.length/Math.max(1,Math.floor((W-L)/64)));
+  bars.forEach((b,i)=>{const x=L+i*bw+g/2,last=i===bars.length-1;s+=`<rect data-b="${i}" x="${x}" y="${y(b.v)}" width="${Math.max(1,bw-g)}" height="${Math.max(0,H-Bm-y(b.v))}" class="${last?'now':''}" rx="3"/>`;if(i%every===0)s+=`<text x="${L+i*bw+bw/2}" y="${H-8}" text-anchor="middle" font-size="12" fill="currentColor" opacity=".7">${esc(b.label)}</text>`});
+  chart.innerHTML=s;
+}
+chart.addEventListener('click',e=>{const r=e.target.closest('rect');if(!r)return;const b=bars[+r.dataset.b],V=v=>metric==='time'?fmt(v):`${num(v)} pickups`;$('#readout').textContent=gran==='day'?`${nice(b.k)}: ${V(b.v)}`:`${b.label}: ${V(b.v)} a day on average, ${V(b.t)} over ${b.d} recorded day${b.d>1?'s':''}`});
+const ro=new ResizeObserver(draw);ro.observe(chart);
+
+/* ---------- records ---------- */
+let undo=null;
+function renderRecords(){
+  const q=$('#q').value.trim().toLowerCase(),kf=$('#kindFilter').value;
+  const match=r=>!kf||(kf==='pickups'?r.metric==='pickups':r.metric!=='pickups'&&r.kind===kf);
+  const rs=Object.values(db.records).filter(r=>match(r)&&(!q||r.label.toLowerCase().includes(q)));
+  const G={};for(const r of rs)(G[r.periodKind+'|'+r.periodStart]||(G[r.periodKind+'|'+r.periodStart]=[])).push(r);
+  const keys=Object.keys(G).sort((a,b)=>a.split('|')[1]<b.split('|')[1]?1:-1);
+  const order=r=>(r.metric==='pickups'?2:0)+(r.kind==='total'?0:1);
+  $('#recCount').textContent=`${rs.length} record${rs.length===1?'':'s'}`;
+  $('#recList').innerHTML=keys.slice(0,120).map(k=>{const[pk,st]=k.split('|');const list=G[k].sort((a,b)=>order(a)-order(b)||valOf(b)-valOf(a));
+    return`<div class="rec"><h3><span>${pk==='week'?'Week of ':''}${esc(nice(st))}</span></h3><ul>${list.map(r=>`<li><span>${esc(r.label)}${r.kind==='category'?'<em>category</em>':''}</span><span>${esc(showVal(r))}</span><button data-fp="${esc(r.fp)}" aria-label="Delete ${esc(r.label)}">✕</button></li>`).join('')}</ul></div>`}).join('')||'<div class="empty mute">No records yet.</div>';
+}
+$('#q').addEventListener('input',renderRecords);$('#kindFilter').addEventListener('change',renderRecords);
+$('#recList').addEventListener('click',e=>{const b=e.target.closest('button[data-fp]');if(!b)return;const r=db.records[b.dataset.fp];if(!r)return;delete db.records[r.fp];persist();undo=r;toast(`Deleted ${r.label}.`,true);renderAll()});
+
+/* ---------- toast & backup banner ---------- */
+let tt;
+function toast(msg,canUndo){$('#toastText').textContent=msg;$('#toastBtn').hidden=!canUndo;$('#toast').hidden=false;clearTimeout(tt);tt=setTimeout(()=>{$('#toast').hidden=true;undo=null},6000)}
+$('#toastBtn').addEventListener('click',()=>{if(undo){db.records[undo.fp]=undo;undo=null;persist();renderAll()}$('#toast').hidden=true});
+function banner(){const has=Object.keys(db.records).length>0;$('#banner').hidden=demo||!(has&&db.lastChange>db.lastBackup)}
+
+/* ---------- export / restore ---------- */
+function rowsForExport(useRange){
+  let rs=Object.values(db.records);
+  if(useRange){const f=$('#from').value,t=$('#to').value;rs=rs.filter(r=>r.periodStart>=f&&r.periodStart<=t)}
+  return rs.sort((a,b)=>a.periodStart<b.periodStart?-1:a.periodStart>b.periodStart?1:(a.metric+a.kind).localeCompare(b.metric+b.kind)||valOf(b)-valOf(a));
+}
+function makeFile(f){
+  const stamp=(demo?'DEMO-':'')+ymd(today());
+  if(f==='json')return{name:`screen-time-backup-${stamp}.json`,data:JSON.stringify({app:'Screen Time Analytics',format:2,exportedAt:new Date().toISOString(),note:'Contains only data you imported from your own screenshots or pasted text.',records:rowsForExport(false).map(({fp,...r})=>r),screenshots:db.shots},null,2)};
+  const q=s=>/[",\n]/.test(s)?`"${s.replace(/"/g,'""')}"`:s;
+  const lines=['period_kind,period_start,measure,kind,label,seconds,minutes,pickups,source,imported_at'];
+  for(const r of rowsForExport($('#csvRange').checked)){const P=r.metric==='pickups';lines.push([r.periodKind,r.periodStart,P?'pickups':'screen_time',r.kind,q(r.label),P?'':r.seconds,P?'':(r.seconds/60).toFixed(1),P?r.count:'',r.source||'',new Date(r.importedAt).toISOString()].join(','))}
+  return{name:`screen-time-${stamp}.csv`,data:lines.join('\n')+'\n'};
+}
+let dl=null;
+function markBackup(){if(demo)return;db.lastBackup=Date.now();try{localStorage.setItem(KEY,JSON.stringify(db))}catch(_){}banner()}
+document.addEventListener('click',async e=>{
+  const b=e.target.closest('.dl,.cp,#bannerBtn');if(!b)return;
+  const f=b.id==='bannerBtn'?'json':b.dataset.f,msg=$('#dlMsg');
+  if(!Object.keys(db.records).length){msg.textContent='There are no records to export yet.';return}
+  const file=makeFile(f);
+  if(b.classList.contains('cp')){try{await navigator.clipboard.writeText(file.data);msg.textContent='Copied. Paste it into Notes or a file to keep it.';if(f==='json')markBackup()}catch(_){msg.textContent='Copying was blocked here.'}return}
+  if(!dl){try{const u=URL.createObjectURL(new Blob([file.data],{type:f==='json'?'application/json':'text/csv'})),a=document.createElement('a');a.href=u;a.download=file.name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),4000);msg.textContent=`Downloaded ${file.name}. If nothing appeared, use Copy instead.`;if(f==='json')markBackup()}catch(_){msg.textContent='Downloading isn’t available here. Use Copy instead.'}return}
+  try{await dl.save({filename:file.name,data:file.data});msg.textContent=`Saved ${file.name}.`;if(f==='json')markBackup()}
+  catch(err){msg.textContent=err&&err.code==='declined'?'Download cancelled.':'The download didn’t work here. Use Copy instead.'}
+});
+$('#restore').addEventListener('change',async e=>{
+  const f=e.target.files[0];e.target.value='';if(!f)return;const m=$('#restoreMsg');
+  try{
+    const j=JSON.parse(await f.text());if(!Array.isArray(j.records))throw 0;
+    const c={added:0,updated:0,dup:0};
+    for(const r of j.records){
+      if(!r||!r.label||!r.periodStart||!['day','week'].includes(r.periodKind)||!['app','category','total'].includes(r.kind))continue;
+      const metric=r.metric==='pickups'?'pickups':'time';
+      c[merge({periodKind:r.periodKind,periodStart:String(r.periodStart).slice(0,10),metric,kind:r.kind,label:String(r.label).slice(0,80),seconds:metric==='time'?Math.max(0,Math.round(+r.seconds||0)):0,count:metric==='pickups'?Math.max(0,Math.round(+r.count||0)):0,source:String(r.source||'backup'),importedAt:+new Date(r.importedAt)||Date.now(),shot:String(r.shot||'')})]++;
+    }
+    if(j.screenshots&&typeof j.screenshots==='object')for(const[k,v]of Object.entries(j.screenshots))if(!db.shots[k])db.shots[k]=v;
+    persist();m.textContent=`Restored: ${c.added} new, ${c.updated} updated, ${c.dup} already here.`;renderAll();
+  }catch(_){m.textContent='That file isn’t a Screen Time Analytics backup.'}
+});
+$('#wipe').addEventListener('click',()=>{$('#wipeYes').hidden=false});
+$('#wipeYes').addEventListener('click',()=>{db.records={};db.shots={};persist();$('#wipeYes').hidden=true;$('#dlMsg').textContent='All records deleted.';renderAll()});
+
+/* ---------- demo (sample data kept in memory, never saved) ---------- */
+function makeDemo(){
+  let seed=7;const rnd=()=>(seed=(seed*16807)%2147483647)/2147483647;
+  const apps=[['Instagram','Social',85,22],['Safari','Productivity & Finance',40,9],['Messages','Social',30,16],['YouTube','Entertainment',45,6],['WhatsApp','Social',25,12],['Maps','Travel',8,2],['Mail','Productivity & Finance',12,7],['Spotify','Entertainment',10,3],['Duolingo','Education',9,2],['Photos','Creativity',6,3]];
+  const d={records:{},shots:{},lastBackup:Date.now(),lastChange:0},t=today();
+  const add=r=>{const k=fp(r.metric,'day',r.periodStart,r.kind,r.label);d.records[k]={periodKind:'day',seconds:0,count:0,...r,fp:k,source:'demo',importedAt:Date.now(),shot:'demo'}};
+  for(let i=120;i>=1;i--){
+    const day=addDays(t,-i),s=ymd(day),wk=day.getDay()%6===0?1.25:1,drift=1+i/120*.3;
+    if(rnd()<.1)continue; // some days missing, as with real imports
+    let tot=0,pt=0;const cats={};
+    for(const[n,c,m,p]of apps){
+      const sec=Math.round(m*60*wk*drift*(.5+rnd())),pk=Math.round(p*(.5+rnd()));
+      if(sec<120)continue;tot+=sec;cats[c]=(cats[c]||0)+sec;
+      add({periodStart:s,metric:'time',kind:'app',label:n,seconds:sec});
+      if(pk){add({periodStart:s,metric:'pickups',kind:'app',label:n,count:pk});pt+=pk}
+    }
+    for(const[c,v]of Object.entries(cats))add({periodStart:s,metric:'time',kind:'category',label:c,seconds:v});
+    add({periodStart:s,metric:'time',kind:'total',label:'Total screen time',seconds:tot});
+    add({periodStart:s,metric:'pickups',kind:'total',label:'Total pickups',count:pt+Math.round(rnd()*10)});
+  }
+  return d;
+}
+const SAMPLE=`SCREEN TIME\nToday\n3h 41m\nSocial\n1h 52m\nMOST USED\nInstagram\n1h 10m\nYouTube\n48m\nSafari\n31m\nPICKUPS\n76\nFirst Pickup 7:05 AM\nFIRST USED AFTER PICKUP\nInstagram\n21\nMessages\n15\nNOTIFICATIONS\nMessages\n38`;
+function setDemo(on){
+  if(on===demo)return;
+  if(on){real=db;db=makeDemo()}else{db=real;real=null}
+  demo=on;pending=[];renderPending();
+  $('#demoBar').hidden=!on;$('#demoBtn').hidden=on;$('#sampleBtn').hidden=!on;
+  $('#preset').value=on?'90':'30';setRange();renderAll();
+  if(on)location.hash='dashboard';
+}
+$('#demoBtn').addEventListener('click',()=>setDemo(true));
+$('#demoExit').addEventListener('click',()=>setDemo(false));
+$('#sampleBtn').addEventListener('click',()=>{$('#paste').value=SAMPLE;$('#paste').focus()});
+
+/* ---------- views ---------- */
+const VIEWS=['dashboard','import','records','backup'];
+function route(){const v=VIEWS.includes(location.hash.slice(1))?location.hash.slice(1):'dashboard';for(const x of VIEWS)$('#v-'+x).hidden=x!==v;for(const a of document.querySelectorAll('nav a')){if(a.getAttribute('href')==='#'+v)a.setAttribute('aria-current','page');else a.removeAttribute('aria-current')}if(v==='dashboard')draw()}
+window.addEventListener('hashchange',route);
+function renderAll(){renderDash();renderRecords();banner()}
+setRange();
+if(Object.keys(db.records).length&&!units($('#from').value,$('#to').value,'time').length&&!units($('#from').value,$('#to').value,'pickups').length){$('#preset').value='all';setRange()}
+renderAll();route();
+(async()=>{try{dl=await window.claude?.use?.('downloads')||null}catch(_){dl=null}})();
+}
+</script>
+</body>
+</html>
